@@ -1,0 +1,99 @@
+function processFiles() {
+  const folderId = '1I2K38SApOfLeTnhdTHbuIDvPeKjtNOQl'; 
+  const masterSheetId = '1FIa0Eluh7du1YWqMDtnsHcMT5Uzd-FGRxfD7OrA9j8s';
+  const masterSheet = SpreadsheetApp.openById(masterSheetId);
+  const masterList = masterSheet.getSheetByName('Master List');
+  const processedSheet = masterSheet.getSheetByName('Processed Files');
+
+  if (!masterList || !processedSheet) {
+    Logger.log("One of the required tabs ('Master List' or 'Processed Files') was not found.");
+    return;
+  }
+
+  // Clear previous data in Master List and Processed Files starting from row 2
+  clearSheetData(masterList);
+  clearSheetData(processedSheet);
+
+  // Get the list of processed file names (after clearing, this will be empty initially)
+  let processedFileNames = [];
+  if (processedSheet.getLastRow() > 1) {
+    processedFileNames = processedSheet.getRange('A2:A' + processedSheet.getLastRow()).getValues().flat();
+  }
+
+  // Get all files in the folder
+  const folder = DriveApp.getFolderById(folderId);
+  const files = folder.getFiles();
+
+  if (!files.hasNext()) {
+    Logger.log("No files found in the specified folder.");
+    return;
+  }
+
+  while (files.hasNext()) {
+    const file = files.next();
+    const fileName = file.getName();
+    Logger.log("Processing file: " + fileName);
+
+    if (processedFileNames.includes(fileName)) {
+      Logger.log("File '" + fileName + "' has already been processed. Skipping...");
+      continue;
+    }
+
+    let sheetData;
+    if (file.getMimeType() === MimeType.GOOGLE_SHEETS) {
+      const tempSheet = SpreadsheetApp.openById(file.getId());
+      const firstSheet = tempSheet.getSheets()[0]; // Get the first sheet
+      sheetData = firstSheet.getDataRange().getValues();
+      Logger.log("Data retrieved from Google Sheets: " + JSON.stringify(sheetData));
+    } else if (file.getMimeType() === MimeType.CSV) {
+      const csvContent = file.getBlob().getDataAsString();
+      sheetData = Utilities.parseCsv(csvContent);
+      Logger.log("Data retrieved from CSV: " + JSON.stringify(sheetData));
+    } else if (file.getMimeType() === MimeType.MICROSOFT_EXCEL) {
+      const xlsxBlob = file.getBlob().getDataAsString();
+      sheetData = parseXlsx(xlsxBlob);
+      Logger.log("Data retrieved from XLSX: " + JSON.stringify(sheetData));
+    } else {
+      Logger.log("Unsupported file type for file: " + fileName);
+      continue; 
+    }
+
+    if (sheetData && sheetData.length > 1) { 
+      const appendedData = appendDataToMasterList(sheetData, masterList, fileName, processedSheet);
+      if (appendedData) {
+        Logger.log("File '" + fileName + "' processed and added to the Master List.");
+      } else {
+        Logger.log("No data appended for file: " + fileName);
+      }
+    } else {
+      Logger.log("No valid data found in the file: " + fileName);
+    }
+  }
+}
+
+function clearSheetData(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).clearContent();
+  }
+}
+
+function appendDataToMasterList(data, masterList, fileName, processedSheet) {
+  const dataBody = data.slice(1); 
+  Logger.log("Data to append to Master List: " + JSON.stringify(dataBody));
+
+  if (dataBody.length > 0 && dataBody[0].length > 0) {
+    masterList.getRange(masterList.getLastRow() + 1, 1, dataBody.length, dataBody[0].length).setValues(dataBody);
+
+    const processedDate = new Date();
+    processedSheet.appendRow([fileName, processedDate]);
+    return true; 
+  }
+  return false; 
+}
+
+function parseXlsx(data) {
+  const workbook = XLSX.read(data, { type: 'binary' });
+  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+  return XLSX.utils.sheet_to_json(firstSheet, { header: 1 }); // Get data as a 2D array
+}
